@@ -49,11 +49,12 @@ final class AppModel: ObservableObject {
     /// Plans the dropped items in the background, then queues them.
     func add(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        let replaceOriginals = settings.replaceOriginals
         DispatchQueue.global(qos: .userInitiated).async {
-            let plans = Planner.makePlans(for: urls).filter { !$0.items.isEmpty }
+            let plans = Planner.makePlans(for: urls, replaceOriginals: replaceOriginals).filter { !$0.items.isEmpty }
             DispatchQueue.main.async {
                 if plans.isEmpty {
-                    self.message = "변환할 이미지나 영상을 찾지 못했어요."
+                    self.message = "이미지나 영상을 찾지 못했어요."
                     return
                 }
                 self.message = nil
@@ -85,7 +86,7 @@ final class AppModel: ObservableObject {
 
         for item in plan.items {
             queue.addOperation {
-                let result = converter.process(item, outputRoot: plan.outputRoot)
+                let result = converter.process(item, in: plan)
                 DispatchQueue.main.async {
                     job.done += 1
                     if result.isFailure {
@@ -126,6 +127,7 @@ final class AppModel: ObservableObject {
 
 extension ConvertSettings {
     var summary: String {
-        return "커버 \(coverMax) · 스크린샷 \(screenWidth)×\(screenHeight) · 영상 \(videoShortSide)p \(videoFPS)fps"
+        let mode = replaceOriginals ? "원본 바로 줄이기" : "사본 만들기"
+        return "\(mode) · 커버 \(coverMax) · 스크린샷 \(screenWidth)×\(screenHeight) · 영상 \(videoShortSide)p \(videoFPS)fps"
     }
 }

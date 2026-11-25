@@ -14,6 +14,14 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             Form {
+                Section("저장 방식") {
+                    Toggle("넣은 파일을 바로 줄이기", isOn: $draft.replaceOriginals)
+                    Text(draft.replaceOriginals
+                         ? "바뀌기 전 원본은 휴지통으로 가요. 확인한 뒤 휴지통을 비우면 공간이 생겨요."
+                         : "원본은 그대로 두고, 옆에 ‘_compact’ 폴더로 사본을 만들어요.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 Section("이미지") {
                     numberRow("커버·박스·로고 (긴 쪽)", value: $draft.coverMax, unit: "px")
                     pairRow("스크린샷·타이틀·믹스이미지", width: $draft.screenWidth, height: $draft.screenHeight)
@@ -44,7 +52,7 @@ struct SettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 500, height: 540)
+        .frame(width: 500, height: 620)
         .onAppear {
             draft = model.settings
         }

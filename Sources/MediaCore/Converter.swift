@@ -3,7 +3,8 @@ import Foundation
 public enum ItemOutcome: Sendable {
     case converted
     case copied
-    case alreadyDone
+    case unchanged     // already small enough, left as it is
+    case alreadyDone   // done by an earlier run
     case failed(String)
 }
 
@@ -30,6 +31,113 @@ public final class Converter: @unchecked Sendable {
         self.settings = settings.sanitized
     }
 
+    /// Runs the item the way its plan says: in place, or as a copy under the plan's output folder.
+    public func process(_ item: PlanItem, in plan: Plan) -> ItemResult {
+        return plan.replacesOriginals ? processInPlace(item) : process(item, outputRoot: plan.outputRoot)
+    }
+
+    // MARK: - In place
+
+    /// Shrinks the file where it is. The original, and a same-named file ES-DE was ignoring
+    /// (foo.jpg next to foo.png), go to the Trash. Files that already fit are left alone.
+    public func processInPlace(_ item: PlanItem) -> ItemResult {
+        let source = item.source
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            // Gone since planning (for example handled by an earlier drop of the same folder).
+            return ItemResult(outcome: .alreadyDone, inputBytes: 0, outputBytes: 0)
+        }
+        let inputBytes = Converter.fileSize(source)
+        let directory = source.deletingLastPathComponent()
+        let name = source.lastPathComponent
+        let base = Planner.baseName(name)
+        let ext = Planner.fileExtension(name)
+
+        switch item.kind {
+        case .copy:
+            return unchanged(inputBytes)
+
+        case .video:
+            guard let info = probe(source, ffprobe: ffprobe) else {
+                return keptOriginal(inputBytes, "영상 정보를 읽지 못했어요")
+            }
+            if videoFits(info, ext: ext) {
+                return unchanged(inputBytes)
+            }
+            return replace(source, with: directory.appendingPathComponent(base + ".mp4"),
+                           arguments: videoArguments(info), inputBytes: inputBytes)
+
+        case .cover, .screen, .background, .autoImage:
+            guard let info = probe(source, ffprobe: ffprobe) else {
+                return keptOriginal(inputBytes, "이미지 정보를 읽지 못했어요")
+            }
+            let box = imageBox(item.kind, info)
+            if info.width <= box.width && info.height <= box.height {
+                return unchanged(inputBytes)
+            }
+            let keepTransparency = hasTransparency(source, pixelFormat: info.pixelFormat)
+            let destination = directory.appendingPathComponent(base + (keepTransparency ? ".png" : ".jpg"))
+            return replace(source, with: destination, arguments: imageArguments(box, jpeg: !keepTransparency),
+                           inputBytes: inputBytes)
+        }
+    }
+
+    /// Converts next to the original, then swaps: original to the Trash, new file into place.
+    /// If anything fails, the original is put back and nothing changes.
+    private func replace(_ source: URL, with destination: URL, arguments: [String], inputBytes: Int64) -> ItemResult {
+        let fm = FileManager.default
+        let sameFile = destination.path.lowercased() == source.path.lowercased()
+        if !sameFile && fm.fileExists(atPath: destination.path) {
+            let sourceExt = Planner.fileExtension(source.lastPathComponent)
+            let destinationExt = Planner.fileExtension(destination.lastPathComponent)
+            // Only a same-named file that ES-DE was ignoring may be replaced.
+            guard Planner.outranks(sourceExt, destinationExt) else {
+                return keptOriginal(inputBytes, "같은 이름의 \(destination.lastPathComponent) 파일이 있어요")
+            }
+        }
+
+        let temporary = Converter.temporaryURL(next: destination)
+        let fullArguments = ["-nostdin", "-v", "error", "-y", "-i", "file:" + source.path]
+            + arguments
+            + ["file:" + temporary.path]
+        let result = runTool(ffmpeg, fullArguments, capture: .stderr)
+        guard result.status == 0 && Converter.fileSize(temporary) > 0 else {
+            try? fm.removeItem(at: temporary)
+            return keptOriginal(inputBytes, "변환하지 못했어요: " + Converter.lastLine(result.output))
+        }
+
+        var trashed: [(original: URL, inTrash: URL)] = []
+        do {
+            if let inTrash = try Converter.moveToTrash(source) {
+                trashed.append((original: source, inTrash: inTrash))
+            }
+            if !sameFile && fm.fileExists(atPath: destination.path) {
+                if let inTrash = try Converter.moveToTrash(destination) {
+                    trashed.append((original: destination, inTrash: inTrash))
+                }
+            }
+            try fm.moveItem(at: temporary, to: destination)
+        } catch {
+            for entry in trashed.reversed() {
+                try? fm.moveItem(at: entry.inTrash, to: entry.original)
+            }
+            try? fm.removeItem(at: temporary)
+            return keptOriginal(inputBytes, "휴지통으로 옮기지 못했어요: \(error.localizedDescription)")
+        }
+        return ItemResult(outcome: .converted, inputBytes: inputBytes, outputBytes: Converter.fileSize(destination))
+    }
+
+    private func unchanged(_ inputBytes: Int64) -> ItemResult {
+        return ItemResult(outcome: .unchanged, inputBytes: inputBytes, outputBytes: inputBytes)
+    }
+
+    /// A failure that leaves the original exactly as it was.
+    private func keptOriginal(_ inputBytes: Int64, _ reason: String) -> ItemResult {
+        return ItemResult(outcome: .failed(reason + " (원본 그대로)"), inputBytes: inputBytes, outputBytes: inputBytes)
+    }
+
+    // MARK: - Copy mode
+
+    /// Writes the result under `outputRoot` and never touches the original.
     public func process(_ item: PlanItem, outputRoot: URL) -> ItemResult {
         let fm = FileManager.default
         let source = item.source
@@ -98,6 +206,55 @@ public final class Converter: @unchecked Sendable {
             return encode(source, to: destination, arguments: imageArguments(box, jpeg: !keepTransparency),
                           inputBytes: inputBytes, fallback: sameName)
         }
+    }
+
+    private func encode(_ source: URL, to destination: URL, arguments: [String],
+                        inputBytes: Int64, fallback: URL) -> ItemResult {
+        let fm = FileManager.default
+        let temporary = Converter.temporaryURL(next: destination)
+        let fullArguments = ["-nostdin", "-v", "error", "-y", "-i", "file:" + source.path]
+            + arguments
+            + ["file:" + temporary.path]
+        let result = runTool(ffmpeg, fullArguments, capture: .stderr)
+        if result.status == 0 && Converter.fileSize(temporary) > 0 {
+            do {
+                if fm.fileExists(atPath: destination.path) {
+                    try fm.removeItem(at: destination)
+                }
+                try fm.moveItem(at: temporary, to: destination)
+                return ItemResult(outcome: .converted, inputBytes: inputBytes,
+                                  outputBytes: Converter.fileSize(destination))
+            } catch {
+                try? fm.removeItem(at: temporary)
+                return copy(source, to: fallback, inputBytes: inputBytes,
+                            outcome: .failed("저장하지 못해 원본을 복사했어요: \(error.localizedDescription)"))
+            }
+        }
+        try? fm.removeItem(at: temporary)
+        return copy(source, to: fallback, inputBytes: inputBytes,
+                    outcome: .failed("변환하지 못해 원본을 복사했어요: " + Converter.lastLine(result.output)))
+    }
+
+    /// Copies through a temporary name so an interrupted copy never looks finished.
+    private func copy(_ source: URL, to destination: URL, inputBytes: Int64, outcome: ItemOutcome) -> ItemResult {
+        let fm = FileManager.default
+        let temporary = Converter.temporaryURL(next: destination)
+        do {
+            try fm.copyItem(at: source, to: temporary)
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            try fm.moveItem(at: temporary, to: destination)
+            return ItemResult(outcome: outcome, inputBytes: inputBytes, outputBytes: Converter.fileSize(destination))
+        } catch {
+            try? fm.removeItem(at: temporary)
+            return ItemResult(outcome: .failed("복사하지 못했어요: \(error.localizedDescription)"),
+                              inputBytes: inputBytes, outputBytes: 0)
+        }
+    }
+
+    private func alreadyDone(_ inputBytes: Int64, _ existing: URL) -> ItemResult {
+        return ItemResult(outcome: .alreadyDone, inputBytes: inputBytes, outputBytes: Converter.fileSize(existing))
     }
 
     // MARK: - Decisions
@@ -176,63 +333,28 @@ public final class Converter: @unchecked Sendable {
         ]
     }
 
-    // MARK: - File operations
+    // MARK: - Helpers
 
-    private func encode(_ source: URL, to destination: URL, arguments: [String],
-                        inputBytes: Int64, fallback: URL) -> ItemResult {
-        let fm = FileManager.default
-        let temporary = Converter.temporaryURL(next: destination)
-        let fullArguments = ["-nostdin", "-v", "error", "-y", "-i", "file:" + source.path]
-            + arguments
-            + ["file:" + temporary.path]
-        let result = runTool(ffmpeg, fullArguments, capture: .stderr)
-        if result.status == 0 && Converter.fileSize(temporary) > 0 {
-            do {
-                if fm.fileExists(atPath: destination.path) {
-                    try fm.removeItem(at: destination)
-                }
-                try fm.moveItem(at: temporary, to: destination)
-                return ItemResult(outcome: .converted, inputBytes: inputBytes,
-                                  outputBytes: Converter.fileSize(destination))
-            } catch {
-                try? fm.removeItem(at: temporary)
-                return copy(source, to: fallback, inputBytes: inputBytes,
-                            outcome: .failed("저장하지 못해 원본을 복사했어요: \(error.localizedDescription)"))
-            }
-        }
-        try? fm.removeItem(at: temporary)
-        let lastLine = String(decoding: result.output, as: UTF8.self)
-            .split(separator: "\n").last.map(String.init) ?? "알 수 없는 오류"
-        return copy(source, to: fallback, inputBytes: inputBytes,
-                    outcome: .failed("변환하지 못해 원본을 복사했어요: \(lastLine)"))
-    }
-
-    /// Copies through a temporary name so an interrupted copy never looks finished.
-    private func copy(_ source: URL, to destination: URL, inputBytes: Int64, outcome: ItemOutcome) -> ItemResult {
-        let fm = FileManager.default
-        let temporary = Converter.temporaryURL(next: destination)
-        do {
-            try fm.copyItem(at: source, to: temporary)
-            if fm.fileExists(atPath: destination.path) {
-                try fm.removeItem(at: destination)
-            }
-            try fm.moveItem(at: temporary, to: destination)
-            return ItemResult(outcome: outcome, inputBytes: inputBytes, outputBytes: Converter.fileSize(destination))
-        } catch {
-            try? fm.removeItem(at: temporary)
-            return ItemResult(outcome: .failed("복사하지 못했어요: \(error.localizedDescription)"),
-                              inputBytes: inputBytes, outputBytes: 0)
-        }
-    }
-
-    private func alreadyDone(_ inputBytes: Int64, _ existing: URL) -> ItemResult {
-        return ItemResult(outcome: .alreadyDone, inputBytes: inputBytes, outputBytes: Converter.fileSize(existing))
+    /// Moves a file to the Trash and returns where it ended up (nil if the system does not say).
+    static func moveToTrash(_ url: URL) throws -> URL? {
+        #if canImport(Darwin)
+        var resulting: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
+        return resulting as URL?
+        #else
+        throw CocoaError(.featureUnsupported)
+        #endif
     }
 
     static func temporaryURL(next destination: URL) -> URL {
         let ext = Planner.fileExtension(destination.lastPathComponent)
-        let name = ".mmtmp-" + UUID().uuidString + (ext.isEmpty ? "" : "." + ext)
+        let name = Planner.temporaryPrefix + UUID().uuidString + (ext.isEmpty ? "" : "." + ext)
         return destination.deletingLastPathComponent().appendingPathComponent(name)
+    }
+
+    static func lastLine(_ output: Data) -> String {
+        return String(decoding: output, as: UTF8.self)
+            .split(separator: "\n").last.map(String.init) ?? "알 수 없는 오류"
     }
 
     static func fileSize(_ url: URL) -> Int64 {

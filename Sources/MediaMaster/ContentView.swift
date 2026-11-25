@@ -48,7 +48,9 @@ struct ContentView: View {
                     .foregroundColor(isTargeted ? Color.accentColor : Color.secondary)
                 Text("이미지·영상 파일이나 폴더를 여기에 놓으세요")
                     .font(.headline)
-                Text("ES-DE의 downloaded_media 폴더를 통째로 넣어도 돼요.\n결과는 원본 옆 ‘_compact’ 폴더에 만들어지고, 원본은 그대로 둬요.")
+                Text(model.settings.replaceOriginals
+                     ? "ES-DE의 downloaded_media 폴더를 통째로 넣어도 돼요.\n넣은 파일을 그 자리에서 줄이고, 바뀌기 전 원본은 휴지통으로 보내요."
+                     : "ES-DE의 downloaded_media 폴더를 통째로 넣어도 돼요.\n결과는 원본 옆 ‘_compact’ 폴더에 만들어지고, 원본은 그대로 둬요.")
                     .font(.callout)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -186,6 +188,12 @@ struct JobRow: View {
         case .running:
             return "\(job.done) / \(job.total) · \(job.current)"
         case .finished:
+            if job.plan.replacesOriginals {
+                if job.failed > 0 {
+                    return "완료 · \(job.total)개 중 \(job.failed)개는 바꾸지 못해 그대로 뒀어요"
+                }
+                return "완료 · \(job.total)개 · 바뀌기 전 원본은 휴지통에 있어요"
+            }
             if job.failed > 0 {
                 return "완료 · \(job.total)개 중 \(job.failed)개는 변환하지 못해 원본을 복사했어요"
             }

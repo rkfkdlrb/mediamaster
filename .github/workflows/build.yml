@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Download ffmpeg and ffprobe (static, Apple Silicon)
         run: |
@@ -83,6 +83,34 @@ jobs:
           # A second run resumes: nothing new to do.
           "$BIN/mmcli" --ffmpeg $FF --ffprobe $FP "$S" | tee second.txt
           grep -q "converted 0, copied 0" second.txt || fail "second run redid work"
+
+          # In place (the app's default): the dropped folder itself is shrunk, originals go to the Trash.
+          P="$RUNNER_TEMP/inplace/downloaded_media"
+          mkdir -p "$RUNNER_TEMP/inplace"
+          cp -R "$S" "$P"
+          small_before="$(stat -f %z "$P/ps2/screenshots/Small.png")"
+          "$BIN/mmcli" --in-place --ffmpeg $FF --ffprobe $FP "$P" | tee inplace.txt
+          grep -q "failed 0" inplace.txt || fail "in-place run had failures"
+          within "$P/ps2/covers/Cover Test (Japan) [한글].jpg" 720 720
+          [ ! -e "$P/ps2/covers/Cover Test (Japan) [한글].png" ] || fail "original cover still there"
+          within "$P/ps2/covers/Alpha.png" 720 720
+          d="$(size "$P/ps2/covers/Dup.jpg")"; [ "${d%%,*}" -gt 300 ] || fail "in-place Dup.jpg should come from Dup.png"
+          [ ! -e "$P/ps2/covers/Dup.png" ] || fail "in-place Dup.png should be gone"
+          within "$P/ps2/screenshots/Shot.jpg" 960 540
+          [ ! -e "$P/ps2/screenshots/Shot.png" ] || fail "original screenshot still there"
+          [ "$(stat -f %z "$P/ps2/screenshots/Small.png")" = "$small_before" ] || fail "small screenshot was changed"
+          within "$P/ps2/videos/Video Test.mp4" 9999 240
+          within "$P/nds/videos/Dual Screen.mp4" 240 9999
+          fps="$($FP -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$P/ps2/videos/Video Test.mp4")"
+          [ "$fps" = "30/1" ] || fail "in-place fps is $fps"
+          [ "$(size "$P/CLEANUP/ps2/covers/Orphan.png")" = "1000,1400" ] || fail "CLEANUP was touched"
+          [ -f "$P/.nomedia" ] || fail ".nomedia missing"
+          [ -z "$(find "$P" -name '.mmtmp-*')" ] || fail "temporary files left (in place)"
+          ls -laR "$P"
+
+          # Dropping the same folder again changes nothing.
+          "$BIN/mmcli" --in-place --ffmpeg $FF --ffprobe $FP "$P" | tee inplace2.txt
+          grep -q "converted 0," inplace2.txt || fail "second in-place run redid work"
 
       - name: Make app icon
         run: |
