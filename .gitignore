@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+build/
+dist/
+vendor/
+*.zip
+.DS_Store

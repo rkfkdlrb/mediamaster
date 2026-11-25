@@ -1,0 +1,126 @@
+name: Build MediaMaster
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ffmpeg and ffprobe (static, Apple Silicon)
+        run: |
+          set -euo pipefail
+          mkdir -p vendor
+          for tool in ffmpeg ffprobe; do
+            curl -fsSL --retry 3 -o "$tool.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/$tool.zip" \
+              || curl -fsSL --retry 3 -o "$tool.zip" "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/$tool.zip"
+            unzip -o -q -j "$tool.zip" -d vendor
+          done
+          chmod +x vendor/ffmpeg vendor/ffprobe
+          xattr -c vendor/ffmpeg vendor/ffprobe || true
+          file vendor/ffmpeg vendor/ffprobe
+          vendor/ffmpeg -hide_banner -version > ffmpeg-version.txt
+          head -1 ffmpeg-version.txt
+          vendor/ffmpeg -hide_banner -encoders > ffmpeg-encoders.txt
+          grep -q libx264 ffmpeg-encoders.txt
+
+      - name: Build
+        run: swift build -c release
+
+      - name: Check conversion with sample media
+        run: |
+          set -euo pipefail
+          BIN="$(swift build -c release --show-bin-path)"
+          FF=vendor/ffmpeg
+          FP=vendor/ffprobe
+          S="$RUNNER_TEMP/samples/downloaded_media"
+          O="$RUNNER_TEMP/samples/downloaded_media_compact"
+          mkdir -p "$S/ps2/covers" "$S/ps2/screenshots" "$S/ps2/videos" "$S/nds/videos" "$S/CLEANUP/ps2/covers"
+          $FF -v error -f lavfi -i testsrc2=s=1000x1400 -frames:v 1 -update 1 "$S/ps2/covers/Cover Test (Japan) [한글].png"
+          $FF -v error -f lavfi -i "color=red:s=900x1200,format=rgba,geq=r='r(X,Y)':a='if(lt(X,50),0,255)'" -frames:v 1 -update 1 "$S/ps2/covers/Alpha.png"
+          $FF -v error -f lavfi -i testsrc2=s=1000x1400 -frames:v 1 -update 1 "$S/ps2/covers/Dup.png"
+          $FF -v error -f lavfi -i testsrc2=s=100x100 -frames:v 1 -update 1 "$S/ps2/covers/Dup.jpg"
+          $FF -v error -f lavfi -i testsrc2=s=1280x720 -frames:v 1 -update 1 "$S/ps2/screenshots/Shot.png"
+          $FF -v error -f lavfi -i testsrc2=s=256x224 -frames:v 1 -update 1 "$S/ps2/screenshots/Small.png"
+          $FF -v error -f lavfi -i testsrc2=s=640x480:r=60 -f lavfi -i sine=f=440 -t 3 -c:v libx264 -c:a aac "$S/ps2/videos/Video Test.mp4"
+          $FF -v error -f lavfi -i testsrc2=s=256x384:r=60 -t 2 -c:v libx264 "$S/nds/videos/Dual Screen.mp4"
+          $FF -v error -f lavfi -i testsrc2=s=1000x1400 -frames:v 1 -update 1 "$S/CLEANUP/ps2/covers/Orphan.png"
+          : > "$S/.nomedia"
+
+          "$BIN/mmcli" --ffmpeg $FF --ffprobe $FP "$S"
+          ls -laR "$O"
+
+          fail() { echo "CHECK FAILED: $*"; exit 1; }
+          size() { $FP -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1"; }
+          within() { # file maxW maxH
+            d="$(size "$1")"; w="${d%%,*}"; h="${d##*,}"
+            echo "$1 -> ${w}x${h}"
+            [ "$w" -le "$2" ] && [ "$h" -le "$3" ] || fail "$1 is ${w}x${h}"
+          }
+          within "$O/ps2/covers/Cover Test (Japan) [한글].jpg" 720 720
+          within "$O/ps2/covers/Alpha.png" 720 720
+          within "$O/ps2/covers/Dup.jpg" 720 720
+          d="$(size "$O/ps2/covers/Dup.jpg")"; [ "${d%%,*}" -gt 300 ] || fail "Dup.jpg should come from Dup.png"
+          [ ! -e "$O/ps2/covers/Dup.png" ] || fail "Dup.png should have become Dup.jpg"
+          within "$O/ps2/screenshots/Shot.jpg" 960 540
+          [ -f "$O/ps2/screenshots/Small.png" ] || fail "small screenshot should be copied as is"
+          within "$O/ps2/videos/Video Test.mp4" 9999 240
+          within "$O/nds/videos/Dual Screen.mp4" 240 9999
+          fps="$($FP -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$O/ps2/videos/Video Test.mp4")"
+          [ "$fps" = "30/1" ] || fail "fps is $fps"
+          [ -f "$O/.nomedia" ] || fail ".nomedia missing"
+          [ ! -e "$O/CLEANUP" ] || fail "CLEANUP should be skipped"
+          [ -z "$(find "$O" -name '.mmtmp-*')" ] || fail "temporary files left"
+
+          # A second run resumes: nothing new to do.
+          "$BIN/mmcli" --ffmpeg $FF --ffprobe $FP "$S" | tee second.txt
+          grep -q "converted 0, copied 0" second.txt || fail "second run redid work"
+
+      - name: Make app icon
+        run: |
+          set -euo pipefail
+          mkdir -p build/AppIcon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s Resources/AppIcon.png --out "build/AppIcon.iconset/icon_${s}x${s}.png" > /dev/null
+            d=$((s * 2))
+            sips -z $d $d Resources/AppIcon.png --out "build/AppIcon.iconset/icon_${s}x${s}@2x.png" > /dev/null
+          done
+          iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
+
+      - name: Package MediaMaster.app
+        run: |
+          set -euo pipefail
+          BIN="$(swift build -c release --show-bin-path)"
+          APP=dist/MediaMaster.app
+          rm -rf dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
+          cp "$BIN/MediaMaster" "$APP/Contents/MacOS/MediaMaster"
+          cp Resources/Info.plist "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$APP/Contents/Info.plist"
+          cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          cp vendor/ffmpeg vendor/ffprobe "$APP/Contents/Resources/bin/"
+          for tool in "$APP/Contents/Resources/bin/ffmpeg" "$APP/Contents/Resources/bin/ffprobe"; do
+            codesign -v "$tool" 2> /dev/null || codesign --force --sign - "$tool"
+          done
+          codesign --force --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          ditto -c -k --keepParent "$APP" dist/MediaMaster.zip
+          ls -la dist
+
+      - name: Publish release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2> /dev/null || true
+          gh release create latest dist/MediaMaster.zip \
+            --target "$GITHUB_SHA" \
+            --title "MediaMaster (빌드 #$GITHUB_RUN_NUMBER)" \
+            --notes "MediaMaster.zip을 받아 압축을 풀고, MediaMaster 앱을 '응용 프로그램' 폴더로 옮긴 뒤 실행하세요. 처음 한 번은 실행이 막히면 시스템 설정 > 개인정보 보호 및 보안 맨 아래의 '그래도 열기'를 누르세요."
