@@ -1,0 +1,3 @@
+/* 시스템 창(저장·인쇄 등)이 한국어로 뜨도록 하는 한국어 현지화 */
+"CFBundleDisplayName" = "Memo";
+"CFBundleName" = "Memo";
