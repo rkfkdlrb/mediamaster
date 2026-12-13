@@ -1,0 +1,6 @@
+ok   - 기존 CRLF 파일: 입력 후 ⌘S 저장, 줄바꿈(CRLF) 유지
+ok   - ⌘P 인쇄 창 열림 (앱 정상)
+새 파일: memo-ui-new.txt
+ok   - 새 메모: UTF-8 + CRLF(Windows 줄바꿈)로 저장됨
+ok   - 확장자 .txt 자동 부여
+실패 0건
