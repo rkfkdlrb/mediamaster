@@ -97,7 +97,7 @@ final class MemoDocument: NSDocument {
         page.textContainer?.lineFragmentPadding = 0
         page.textContainer?.size = NSSize(width: width, height: tall)
         page.textContainer?.widthTracksTextView = true
-        page.defaultParagraphStyle = EditorStyle.paragraphStyle
+        page.layoutManager?.delegate = LineSpacer.shared
         page.font = NSFont.systemFont(ofSize: 11)
         page.textColor = .black
         page.string = editor?.currentText ?? text

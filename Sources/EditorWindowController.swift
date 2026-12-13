@@ -2,12 +2,18 @@ import AppKit
 
 enum EditorStyle {
     static let font = NSFont.systemFont(ofSize: 14)
+    static let lineSpacing: CGFloat = 4
+}
 
-    static let paragraphStyle: NSParagraphStyle = {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 4
-        return style
-    }()
+/// 줄 간격을 글자 속성이 아니라 레이아웃 단계에서 넣는다.
+/// 직접 친 글, 붙여넣은 글, 불러온 글 모두 줄 간격이 똑같이 나온다.
+final class LineSpacer: NSObject, NSLayoutManagerDelegate {
+    static let shared = LineSpacer()
+
+    func layoutManager(_ layoutManager: NSLayoutManager, lineSpacingAfterGlyphAt glyphIndex: Int,
+                       withProposedLineFragmentRect rect: NSRect) -> CGFloat {
+        EditorStyle.lineSpacing
+    }
 }
 
 /// 편집 창: 위에는 글 쓰는 영역, 아래에는 한 줄짜리 정보 표시.
@@ -141,7 +147,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         textView.textContainer?.widthTracksTextView = true
 
         textView.textContainerInset = NSSize(width: 12, height: 14)
-        textView.defaultParagraphStyle = EditorStyle.paragraphStyle
+        textView.layoutManager?.delegate = LineSpacer.shared
         textView.font = EditorStyle.font
         textView.textColor = .textColor
         textView.backgroundColor = .textBackgroundColor

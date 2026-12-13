@@ -30,6 +30,8 @@
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>인쇄할 때 같은 네트워크에 있는 프린터를 찾기 위해 사용합니다.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
