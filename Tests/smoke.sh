@@ -20,5 +20,27 @@ run_once() {   # $1 = 이름, 나머지 = 앱 인자
   return 0
 }
 
-run_once light -AppleInterfaceStyle Light || exit 1
-run_once dark -AppleInterfaceStyle Dark || exit 1
+# 1) 시스템이 라이트 모드일 때
+defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+run_once light || exit 1
+
+# 2) 시스템이 다크 모드일 때 (앱에는 아무 옵션도 주지 않는다)
+defaults write -g AppleInterfaceStyle -string Dark
+run_once dark || exit 1
+defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+
+# 3) 앱이 켜져 있는 동안 시스템 모드를 바꿨을 때 (가능한 환경에서만)
+"$BIN" -ApplePersistenceIgnoreState YES /tmp/memo-sample.txt > shots/live.log 2>&1 &
+pid=$!
+sleep 6
+if osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' 2>>shots/live.log; then
+  sleep 5
+  kill -0 "$pid" 2>/dev/null || { echo "::error::모드 전환 중 앱이 종료되었습니다"; exit 1; }
+  screencapture -x shots/live-switch.png 2>/dev/null || true
+  echo "ok - 실행 중 다크 모드 전환 확인"
+  osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' 2>/dev/null || true
+else
+  echo "실행 중 전환 테스트는 이 환경에서 건너뜀"
+fi
+kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+exit 0
