@@ -41,6 +41,8 @@ final class AppModel: ObservableObject {
     private var isRunning = false
     private var queue: OperationQueue?
     private static let settingsKey = "ConvertSettings.v1"
+    /// Set once version 1.2 has moved an old saved 240p video setting to the new 360p default.
+    private static let video360MigratedKey = "VideoDefault360.migrated"
 
     init() {
         settings = AppModel.loadSettings()
@@ -110,10 +112,20 @@ final class AppModel: ObservableObject {
     // MARK: - Settings
 
     private static func loadSettings() -> ConvertSettings {
-        guard let data = UserDefaults.standard.data(forKey: settingsKey),
-              let saved = try? JSONDecoder().decode(ConvertSettings.self, from: data)
+        let defaults = UserDefaults.standard
+        let needsVideoMigration = !defaults.bool(forKey: video360MigratedKey)
+        defaults.set(true, forKey: video360MigratedKey)
+        guard let data = defaults.data(forKey: settingsKey),
+              var saved = try? JSONDecoder().decode(ConvertSettings.self, from: data)
         else {
             return ConvertSettings()
+        }
+        // Versions before 1.2 saved 240p as the video size; move it to the new 360p default once.
+        if needsVideoMigration && saved.videoShortSide == 240 {
+            saved.videoShortSide = 360
+            if let updated = try? JSONEncoder().encode(saved) {
+                defaults.set(updated, forKey: settingsKey)
+            }
         }
         return saved
     }

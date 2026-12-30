@@ -29,7 +29,7 @@ struct SettingsView: View {
                     numberRow("JPG 화질 (2 최고 ~ 31 최저)", value: $draft.jpegQuality, unit: "")
                 }
                 Section("동영상") {
-                    numberRow("짧은 쪽 최대 (240 = 240p)", value: $draft.videoShortSide, unit: "px")
+                    numberRow("짧은 쪽 최대 (360 = 360p)", value: $draft.videoShortSide, unit: "px")
                     numberRow("최대 프레임", value: $draft.videoFPS, unit: "fps")
                     numberRow("화질 CRF (낮을수록 고화질)", value: $draft.videoCRF, unit: "")
                 }

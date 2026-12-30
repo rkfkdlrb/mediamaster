@@ -72,8 +72,9 @@ jobs:
           [ ! -e "$O/ps2/covers/Dup.png" ] || fail "Dup.png should have become Dup.jpg"
           within "$O/ps2/screenshots/Shot.jpg" 960 540
           [ -f "$O/ps2/screenshots/Small.png" ] || fail "small screenshot should be copied as is"
-          within "$O/ps2/videos/Video Test.mp4" 9999 240
-          within "$O/nds/videos/Dual Screen.mp4" 240 9999
+          within "$O/ps2/videos/Video Test.mp4" 9999 360
+          [ "$(size "$O/ps2/videos/Video Test.mp4")" = "480,360" ] || fail "video should be 480x360 (360p)"
+          within "$O/nds/videos/Dual Screen.mp4" 360 9999
           fps="$($FP -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$O/ps2/videos/Video Test.mp4")"
           [ "$fps" = "30/1" ] || fail "fps is $fps"
           [ -f "$O/.nomedia" ] || fail ".nomedia missing"
@@ -99,8 +100,8 @@ jobs:
           within "$P/ps2/screenshots/Shot.jpg" 960 540
           [ ! -e "$P/ps2/screenshots/Shot.png" ] || fail "original screenshot still there"
           [ "$(stat -f %z "$P/ps2/screenshots/Small.png")" = "$small_before" ] || fail "small screenshot was changed"
-          within "$P/ps2/videos/Video Test.mp4" 9999 240
-          within "$P/nds/videos/Dual Screen.mp4" 240 9999
+          within "$P/ps2/videos/Video Test.mp4" 9999 360
+          within "$P/nds/videos/Dual Screen.mp4" 360 9999
           fps="$($FP -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$P/ps2/videos/Video Test.mp4")"
           [ "$fps" = "30/1" ] || fail "in-place fps is $fps"
           [ "$(size "$P/CLEANUP/ps2/covers/Orphan.png")" = "1000,1400" ] || fail "CLEANUP was touched"

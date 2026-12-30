@@ -16,8 +16,8 @@ public struct ConvertSettings: Codable, Equatable, Sendable {
     public var backgroundHeight: Int = 1080
     /// ffmpeg -q:v for JPG output: 2 (best) ... 31 (worst).
     public var jpegQuality: Int = 3
-    /// Shorter side of videos (240 = 240p). Portrait videos are limited by width.
-    public var videoShortSide: Int = 240
+    /// Shorter side of videos (360 = 360p). Portrait videos are limited by width.
+    public var videoShortSide: Int = 360
     public var videoFPS: Int = 30
     /// x264 CRF: lower = better quality, bigger file.
     public var videoCRF: Int = 26
